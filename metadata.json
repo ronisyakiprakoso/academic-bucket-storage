@@ -1,0 +1,6 @@
+{
+  "name": "EduBucket — Simulasi Cloud Bucket Storage",
+  "description": "Aplikasi web simulasi Object Storage berbasis cloud untuk pengelolaan bucket, struktur folder akademik hierarkis, unggah dan pratinjau dokumen, serta pencarian real-time lintas direktori.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
