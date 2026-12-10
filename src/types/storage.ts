@@ -25,6 +25,7 @@ export interface FileObject {
   mimeType: string;
   size: number;
   extension: string;
+  storagePath?: string;
   createdAt: string;
 }
 

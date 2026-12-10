@@ -2,9 +2,11 @@ import React from 'react';
 import {
   Database,
   HardDrive,
+  LogOut,
   Plus,
   RotateCcw,
   Trash2,
+  User,
   X,
 } from 'lucide-react';
 import { Bucket, BucketStats } from '../types/storage';
@@ -16,6 +18,8 @@ interface BucketSidebarProps {
   statsByBucket: Record<string, BucketStats>;
   totalStorageBytes: number;
   totalObjectCount: number;
+  userEmail: string;
+  userName?: string;
   isOpenMobile: boolean;
   onCloseMobile: () => void;
   onSelectBucket: (bucketId: string) => void;
@@ -23,6 +27,7 @@ interface BucketSidebarProps {
   onRequestDeleteBucket: (bucket: Bucket) => void;
   onRequestResetDemo: () => void;
   onOpenStorageSummary: () => void;
+  onSignOut: () => void;
 }
 
 const SIMULATED_QUOTA_BYTES = 50 * 1024 * 1024; // 50 MB institutional browser sandbox quota
@@ -33,6 +38,8 @@ export const BucketSidebar: React.FC<BucketSidebarProps> = ({
   statsByBucket,
   totalStorageBytes,
   totalObjectCount,
+  userEmail,
+  userName,
   isOpenMobile,
   onCloseMobile,
   onSelectBucket,
@@ -40,6 +47,7 @@ export const BucketSidebar: React.FC<BucketSidebarProps> = ({
   onRequestDeleteBucket,
   onRequestResetDemo,
   onOpenStorageSummary,
+  onSignOut,
 }) => {
   const usageRatio = Math.min(
     100,
@@ -207,6 +215,38 @@ export const BucketSidebar: React.FC<BucketSidebarProps> = ({
           >
             <RotateCcw className="h-3 w-3 shrink-0" />
             <span>Reset Demo</span>
+          </button>
+        </div>
+
+        {/* Authenticated Account Row */}
+        <div className="flex items-center justify-between gap-2 border-t border-slate-800/80 pt-2.5">
+          <div className="flex min-w-0 items-center gap-2">
+            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-slate-800 text-slate-300">
+              <User className="h-3.5 w-3.5" />
+            </div>
+            <div className="min-w-0">
+              {userName && (
+                <div className="truncate text-[11px] font-medium text-slate-200">
+                  {userName}
+                </div>
+              )}
+              <div
+                className="truncate font-mono text-[10px] text-slate-400"
+                title={userEmail}
+              >
+                {userEmail}
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onSignOut}
+            title="Keluar dari akun"
+            aria-label="Keluar dari akun"
+            className="inline-flex shrink-0 items-center gap-1 rounded-md border border-slate-700 bg-slate-800/60 px-2 py-1.5 text-[11px] font-medium text-slate-300 transition-colors hover:border-red-800/70 hover:bg-red-950/60 hover:text-red-300 cursor-pointer"
+          >
+            <LogOut className="h-3 w-3" />
+            <span>Keluar</span>
           </button>
         </div>
       </div>

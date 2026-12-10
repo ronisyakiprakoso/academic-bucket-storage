@@ -206,9 +206,32 @@ export async function buildInitialDemoDataset(): Promise<SeedBuildResult> {
   const ts = (offsetMinutes: number) =>
     new Date(now.getTime() - offsetMinutes * 60_000).toISOString();
 
+  const uid = (prefix: string) => {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+      return `${prefix}-${crypto.randomUUID().slice(0, 8)}`;
+    }
+    return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+  };
+
+  const bAkademikId = uid('b');
+  const bDosenId = uid('b');
+  const bMateriId = uid('b');
+  const bAdminId = uid('b');
+  const bArsipId = uid('b');
+
+  const fldAkMhsId = uid('fld');
+  const fldAkNilaiId = uid('fld');
+  const fldAkTranskripId = uid('fld');
+  const fldDsDataId = uid('fld');
+  const fldDsRpsId = uid('fld');
+  const fldMtCloudId = uid('fld');
+  const fldMtCloudModId = uid('fld');
+  const fldAdSkId = uid('fld');
+  const fldAr2025Id = uid('fld');
+
   const buckets: Bucket[] = [
     {
-      id: 'b-akademik',
+      id: bAkademikId,
       name: 'bucket-akademik',
       description: 'Penyimpanan data mahasiswa, nilai, KRS, dan transkrip akademik.',
       createdAt: ts(2400),
@@ -216,7 +239,7 @@ export async function buildInitialDemoDataset(): Promise<SeedBuildResult> {
       accessLevel: 'private',
     },
     {
-      id: 'b-dosen',
+      id: bDosenId,
       name: 'bucket-dosen',
       description: 'Penyimpanan data dosen, RPS, dan perangkat pengajaran.',
       createdAt: ts(2380),
@@ -224,7 +247,7 @@ export async function buildInitialDemoDataset(): Promise<SeedBuildResult> {
       accessLevel: 'private',
     },
     {
-      id: 'b-materi',
+      id: bMateriId,
       name: 'bucket-materi',
       description: 'Penyimpanan materi perkuliahan, modul praktikum, dan referensi.',
       createdAt: ts(2360),
@@ -232,7 +255,7 @@ export async function buildInitialDemoDataset(): Promise<SeedBuildResult> {
       accessLevel: 'public-read',
     },
     {
-      id: 'b-administrasi',
+      id: bAdminId,
       name: 'bucket-administrasi',
       description: 'Dokumen administrasi tata usaha, surat keputusan, dan berita acara.',
       createdAt: ts(2340),
@@ -240,7 +263,7 @@ export async function buildInitialDemoDataset(): Promise<SeedBuildResult> {
       accessLevel: 'private',
     },
     {
-      id: 'b-arsip',
+      id: bArsipId,
       name: 'bucket-arsip',
       description: 'Penyimpanan arsip akademik dan laporan evaluasi tahunan.',
       createdAt: ts(2320),
@@ -252,68 +275,68 @@ export async function buildInitialDemoDataset(): Promise<SeedBuildResult> {
   const folders: FolderNode[] = [
     // bucket-akademik
     {
-      id: 'fld-ak-mhs',
-      bucketId: 'b-akademik',
+      id: fldAkMhsId,
+      bucketId: bAkademikId,
       parentId: null,
       name: 'Data_Mahasiswa',
       createdAt: ts(1800),
     },
     {
-      id: 'fld-ak-nilai',
-      bucketId: 'b-akademik',
+      id: fldAkNilaiId,
+      bucketId: bAkademikId,
       parentId: null,
       name: 'Data_Nilai',
       createdAt: ts(1780),
     },
     {
-      id: 'fld-ak-transkrip',
-      bucketId: 'b-akademik',
+      id: fldAkTranskripId,
+      bucketId: bAkademikId,
       parentId: null,
       name: 'Transkrip_Nilai',
       createdAt: ts(1750),
     },
     // bucket-dosen
     {
-      id: 'fld-ds-data',
-      bucketId: 'b-dosen',
+      id: fldDsDataId,
+      bucketId: bDosenId,
       parentId: null,
       name: 'Data_Dosen',
       createdAt: ts(1600),
     },
     {
-      id: 'fld-ds-rps',
-      bucketId: 'b-dosen',
+      id: fldDsRpsId,
+      bucketId: bDosenId,
       parentId: null,
       name: 'RPS',
       createdAt: ts(1580),
     },
     // bucket-materi
     {
-      id: 'fld-mt-cloud',
-      bucketId: 'b-materi',
+      id: fldMtCloudId,
+      bucketId: bMateriId,
       parentId: null,
       name: 'Cloud_Computing',
       createdAt: ts(1400),
     },
     {
-      id: 'fld-mt-cloud-mod',
-      bucketId: 'b-materi',
-      parentId: 'fld-mt-cloud',
+      id: fldMtCloudModId,
+      bucketId: bMateriId,
+      parentId: fldMtCloudId,
       name: 'Pertemuan_01_04',
       createdAt: ts(1380),
     },
     // bucket-administrasi
     {
-      id: 'fld-ad-sk',
-      bucketId: 'b-administrasi',
+      id: fldAdSkId,
+      bucketId: bAdminId,
       parentId: null,
       name: 'Surat_Keputusan',
       createdAt: ts(1200),
     },
     // bucket-arsip
     {
-      id: 'fld-ar-2025',
-      bucketId: 'b-arsip',
+      id: fldAr2025Id,
+      bucketId: bArsipId,
       parentId: null,
       name: 'Arsip_2025_2026',
       createdAt: ts(1000),
@@ -324,7 +347,6 @@ export async function buildInitialDemoDataset(): Promise<SeedBuildResult> {
   const files: FileObject[] = [];
 
   const addSeedFile = (
-    id: string,
     bucketId: string,
     folderId: string | null,
     name: string,
@@ -333,6 +355,7 @@ export async function buildInitialDemoDataset(): Promise<SeedBuildResult> {
     blob: Blob,
     offsetMin: number
   ) => {
+    const id = uid('file');
     blobs.set(id, blob);
     files.push({
       id,
@@ -348,9 +371,8 @@ export async function buildInitialDemoDataset(): Promise<SeedBuildResult> {
 
   // 1. bucket-akademik (4 files)
   addSeedFile(
-    'f-ak-1',
-    'b-akademik',
-    'fld-ak-mhs',
+    bAkademikId,
+    fldAkMhsId,
     'Daftar_Mahasiswa_SI_2024.xlsx',
     'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     'xlsx',
@@ -362,9 +384,8 @@ export async function buildInitialDemoDataset(): Promise<SeedBuildResult> {
     900
   );
   addSeedFile(
-    'f-ak-2',
-    'b-akademik',
-    'fld-ak-nilai',
+    bAkademikId,
+    fldAkNilaiId,
     'Rekap_Nilai_Cloud_Computing.csv',
     'text/csv',
     'csv',
@@ -377,9 +398,8 @@ export async function buildInitialDemoDataset(): Promise<SeedBuildResult> {
     840
   );
   addSeedFile(
-    'f-ak-3',
-    'b-akademik',
-    'fld-ak-transkrip',
+    bAkademikId,
+    fldAkTranskripId,
     'Transkrip_Sementara_221011400101.pdf',
     'application/pdf',
     'pdf',
@@ -394,8 +414,7 @@ export async function buildInitialDemoDataset(): Promise<SeedBuildResult> {
     780
   );
   addSeedFile(
-    'f-ak-4',
-    'b-akademik',
+    bAkademikId,
     null,
     'Panduan_Registrasi_KRS_2026.pdf',
     'application/pdf',
@@ -411,9 +430,8 @@ export async function buildInitialDemoDataset(): Promise<SeedBuildResult> {
 
   // 2. bucket-dosen (3 files)
   addSeedFile(
-    'f-ds-1',
-    'b-dosen',
-    'fld-ds-data',
+    bDosenId,
+    fldDsDataId,
     'Direktori_Dosen_FIK_Unpam.xlsx',
     'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     'xlsx',
@@ -425,9 +443,8 @@ export async function buildInitialDemoDataset(): Promise<SeedBuildResult> {
     680
   );
   addSeedFile(
-    'f-ds-2',
-    'b-dosen',
-    'fld-ds-rps',
+    bDosenId,
+    fldDsRpsId,
     'RPS_Cloud_Computing_SI_S1.pdf',
     'application/pdf',
     'pdf',
@@ -440,8 +457,7 @@ export async function buildInitialDemoDataset(): Promise<SeedBuildResult> {
     640
   );
   addSeedFile(
-    'f-ds-3',
-    'b-dosen',
+    bDosenId,
     null,
     'Surat_Tugas_Mengajar_2026.docx',
     'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
@@ -456,9 +472,8 @@ export async function buildInitialDemoDataset(): Promise<SeedBuildResult> {
 
   // 3. bucket-materi (3 files)
   addSeedFile(
-    'f-mt-1',
-    'b-materi',
-    'fld-mt-cloud-mod',
+    bMateriId,
+    fldMtCloudModId,
     'Modul_01_Pengantar_Object_Storage.pdf',
     'application/pdf',
     'pdf',
@@ -471,9 +486,8 @@ export async function buildInitialDemoDataset(): Promise<SeedBuildResult> {
     520
   );
   addSeedFile(
-    'f-mt-2',
-    'b-materi',
-    'fld-mt-cloud',
+    bMateriId,
+    fldMtCloudId,
     'Arsitektur_Cloud_Bucket_Diagram.png',
     'image/png',
     'png',
@@ -485,8 +499,7 @@ export async function buildInitialDemoDataset(): Promise<SeedBuildResult> {
     480
   );
   addSeedFile(
-    'f-mt-3',
-    'b-materi',
+    bMateriId,
     null,
     'Checklist_Praktikum_Deployment.txt',
     'text/plain',
@@ -502,9 +515,8 @@ export async function buildInitialDemoDataset(): Promise<SeedBuildResult> {
 
   // 4. bucket-administrasi (3 files)
   addSeedFile(
-    'f-ad-1',
-    'b-administrasi',
-    'fld-ad-sk',
+    bAdminId,
+    fldAdSkId,
     'SK_Kalender_Akademik_2025_2026.pdf',
     'application/pdf',
     'pdf',
@@ -517,8 +529,7 @@ export async function buildInitialDemoDataset(): Promise<SeedBuildResult> {
     360
   );
   addSeedFile(
-    'f-ad-2',
-    'b-administrasi',
+    bAdminId,
     null,
     'Template_Berita_Acara_Ujian.docx',
     'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
@@ -531,8 +542,7 @@ export async function buildInitialDemoDataset(): Promise<SeedBuildResult> {
     320
   );
   addSeedFile(
-    'f-ad-3',
-    'b-administrasi',
+    bAdminId,
     null,
     'Anggaran_Lab_Komputasi_2026.xlsx',
     'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
@@ -547,9 +557,8 @@ export async function buildInitialDemoDataset(): Promise<SeedBuildResult> {
 
   // 5. bucket-arsip (3 files)
   addSeedFile(
-    'f-ar-1',
-    'b-arsip',
-    'fld-ar-2025',
+    bArsipId,
+    fldAr2025Id,
     'Laporan_Evaluasi_Prodi_SI_2025.pdf',
     'application/pdf',
     'pdf',
@@ -561,9 +570,8 @@ export async function buildInitialDemoDataset(): Promise<SeedBuildResult> {
     200
   );
   addSeedFile(
-    'f-ar-2',
-    'b-arsip',
-    'fld-ar-2025',
+    bArsipId,
+    fldAr2025Id,
     'Sertifikat_Akreditasi_Banner.png',
     'image/png',
     'png',
@@ -575,8 +583,7 @@ export async function buildInitialDemoDataset(): Promise<SeedBuildResult> {
     160
   );
   addSeedFile(
-    'f-ar-3',
-    'b-arsip',
+    bArsipId,
     null,
     'Log_Retensi_Dokumen_Akademik.csv',
     'text/csv',

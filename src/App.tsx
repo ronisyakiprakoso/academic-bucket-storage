@@ -5,7 +5,9 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { Database, Plus, UploadCloud } from 'lucide-react';
+import type { Session } from '@supabase/supabase-js';
+import { Check, Copy, Database, Plus, RefreshCw, UploadCloud } from 'lucide-react';
+import schemaSql from '../supabase/schema.sql?raw';
 import {
   Bucket,
   BucketStats,
@@ -26,12 +28,21 @@ import {
   inferMimeType,
 } from './utils/formatters';
 import {
-  deleteBlobs,
+  clearBlobCache,
+  createBucketRecord,
+  createFolderRecord,
+  deleteBucketRecord,
+  deleteFileRecords,
+  deleteFolderTreeRecords,
   getBlob,
   initializeStorage,
-  putBlob,
+  isSchemaMissingError,
+  moveRecords,
+  renameFileRecord,
+  renameFolderRecord,
   resetStorageToDemo,
-  saveMetadata,
+  updateBucketAccessRecord,
+  uploadFileRecord,
 } from './utils/storageEngine';
 import { BucketSidebar } from './components/BucketSidebar';
 import { WorkspaceHeader } from './components/WorkspaceHeader';
@@ -50,6 +61,8 @@ import {
 import { PreviewModal } from './components/PreviewModal';
 import { StorageSummaryModal } from './components/StorageSummaryModal';
 import { ToastContainer } from './components/ToastContainer';
+import { AuthGate } from './components/AuthGate';
+import { isSupabaseConfigured, supabase } from './lib/supabase';
 
 function createUniqueId(prefix: string): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -96,7 +109,16 @@ interface MoveTargets {
 }
 
 export default function App() {
+  const [session, setSession] = useState<Session | null>(null);
+  const [authLoading, setAuthLoading] = useState<boolean>(isSupabaseConfigured);
   const [metadata, setMetadata] = useState<StorageMetadata | null>(null);
+  const [storageLoadError, setStorageLoadError] = useState<
+    'schema-missing' | 'load-failed' | null
+  >(null);
+  const [storageErrorDetail, setStorageErrorDetail] = useState<string | null>(null);
+  const [copiedSchema, setCopiedSchema] = useState(false);
+  const [showSchemaPreview, setShowSchemaPreview] = useState(false);
+  const [reloadNonce, setReloadNonce] = useState(0);
   const [activeBucketId, setActiveBucketId] = useState<string>('');
   const [currentFolderId, setCurrentFolderId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -143,39 +165,121 @@ export default function App() {
     setSelectedFileIds([]);
   }, [activeBucketId, currentFolderId]);
 
-  // Load persisted metadata + IndexedDB demo seed on mount
+  // Subscribe to Supabase Auth session and validate that user still exists in auth.users
   useEffect(() => {
+    if (!supabase || !isSupabaseConfigured) {
+      setAuthLoading(false);
+      return;
+    }
+
+    const client = supabase;
     let mounted = true;
-    initializeStorage()
-      .then((initial) => {
+
+    client.auth
+      .getSession()
+      .then(async ({ data }) => {
         if (!mounted) return;
-        setMetadata(initial);
-        setActiveBucketId(initial.buckets[0]?.id ?? '');
+        const currentSession = data.session ?? null;
+        if (currentSession) {
+          const { data: userData, error: userErr } = await client.auth.getUser();
+          if (!mounted) return;
+          if (userErr || !userData.user) {
+            await client.auth.signOut();
+            if (!mounted) return;
+            setSession(null);
+            setAuthLoading(false);
+            return;
+          }
+        }
+        setSession(currentSession);
+        setAuthLoading(false);
       })
       .catch(() => {
         if (!mounted) return;
-        pushToast(
-          'error',
-          'Gagal memuat penyimpanan lokal',
-          'Periksa izin IndexedDB pada browser Anda.'
-        );
+        setAuthLoading(false);
       });
+
+    const {
+      data: { subscription },
+    } = client.auth.onAuthStateChange((_event, nextSession) => {
+      if (!mounted) return;
+      setSession(nextSession);
+      setAuthLoading(false);
+    });
+
+    return () => {
+      mounted = false;
+      subscription.unsubscribe();
+    };
+  }, []);
+
+  // Load persisted metadata + seed demo into Supabase Storage & Postgres on sign-in
+  useEffect(() => {
+    if (!session) {
+      setMetadata(null);
+      setStorageLoadError(null);
+      setStorageErrorDetail(null);
+      return;
+    }
+
+    let mounted = true;
+    setStorageLoadError(null);
+    setStorageErrorDetail(null);
+
+    initializeStorage(session.user.id)
+      .then((initial) => {
+        if (!mounted) return;
+        setMetadata(initial);
+        setActiveBucketId((prev) =>
+          prev && initial.buckets.some((b) => b.id === prev)
+            ? prev
+            : initial.buckets[0]?.id ?? ''
+        );
+      })
+      .catch(async (err) => {
+        if (!mounted) return;
+        const errObj = err as { code?: string; message?: string } | null;
+        const code = errObj?.code ?? '';
+        const detail = [code, errObj?.message].filter(Boolean).join(': ');
+
+        // If FK violation (23503) occurred, check whether cached JWT user was deleted from auth.users
+        if (code === '23503' && supabase) {
+          const { data: userData, error: userErr } = await supabase.auth.getUser();
+          if (!mounted) return;
+          if (userErr || !userData.user) {
+            await supabase.auth.signOut();
+            if (!mounted) return;
+            clearBlobCache();
+            setSession(null);
+            pushToast(
+              'info',
+              'Sesi akun kedaluwarsa',
+              'Akun tidak lagi ditemukan di Supabase Auth. Silakan daftar atau masuk kembali.'
+            );
+            return;
+          }
+          setStorageErrorDetail(detail || null);
+          setStorageLoadError('schema-missing');
+          return;
+        }
+
+        setStorageErrorDetail(detail || null);
+        if (isSchemaMissingError(err)) {
+          setStorageLoadError('schema-missing');
+        } else {
+          setStorageLoadError('load-failed');
+          pushToast(
+            'error',
+            'Gagal memuat data Supabase',
+            'Periksa koneksi internet dan kebijakan akses project Supabase Anda.'
+          );
+        }
+      });
+
     return () => {
       mounted = false;
     };
-  }, [pushToast]);
-
-  const updateMetadata = useCallback(
-    (updater: (prev: StorageMetadata) => StorageMetadata) => {
-      setMetadata((prev) => {
-        if (!prev) return prev;
-        const next = updater(prev);
-        saveMetadata(next);
-        return next;
-      });
-    },
-    []
-  );
+  }, [pushToast, reloadNonce, session]);
 
   const activeBucket = useMemo(() => {
     if (!metadata) return null;
@@ -389,26 +493,36 @@ export default function App() {
     setSearchQuery('');
   };
 
-  const handleToggleBucketAccess = () => {
-    if (!activeBucket) return;
+  const handleToggleBucketAccess = async () => {
+    if (!activeBucket || !session) return;
     const nextLevel =
       activeBucket.accessLevel === 'public-read' ? 'private' : 'public-read';
-    updateMetadata((prev) => ({
-      ...prev,
-      buckets: prev.buckets.map((b) =>
-        b.id === activeBucket.id ? { ...b, accessLevel: nextLevel } : b
-      ),
-    }));
-    pushToast(
-      'info',
-      `Kebijakan akses "${activeBucket.name}" diperbarui`,
-      nextLevel === 'public-read'
-        ? 'Mode Akses Publik Baca aktif.'
-        : 'Mode Akses Privat Institusi aktif.'
-    );
+    try {
+      await updateBucketAccessRecord(session.user.id, activeBucket.id, nextLevel);
+      setMetadata((prev) =>
+        prev
+          ? {
+              ...prev,
+              buckets: prev.buckets.map((b) =>
+                b.id === activeBucket.id ? { ...b, accessLevel: nextLevel } : b
+              ),
+            }
+          : prev
+      );
+      pushToast(
+        'info',
+        `Kebijakan akses "${activeBucket.name}" diperbarui`,
+        nextLevel === 'public-read'
+          ? 'Mode Akses Publik Baca aktif.'
+          : 'Mode Akses Privat Institusi aktif.'
+      );
+    } catch {
+      pushToast('error', 'Gagal memperbarui kebijakan akses bucket');
+    }
   };
 
-  const handleCreateBucket = (name: string, description: string) => {
+  const handleCreateBucket = async (name: string, description: string) => {
+    if (!session) return;
     const newBucket: Bucket = {
       id: createUniqueId('b'),
       name,
@@ -416,22 +530,31 @@ export default function App() {
       createdAt: new Date().toISOString(),
       accessLevel: 'private',
     };
-    updateMetadata((prev) => ({
-      ...prev,
-      buckets: [...prev.buckets, newBucket],
-    }));
-    setActiveBucketId(newBucket.id);
-    setCurrentFolderId(null);
-    setSearchQuery('');
-    pushToast(
-      'success',
-      `Bucket "${name}" dibuat`,
-      'Siap digunakan untuk menyimpan folder dan berkas.'
-    );
+    try {
+      await createBucketRecord(session.user.id, newBucket);
+      setMetadata((prev) =>
+        prev
+          ? {
+              ...prev,
+              buckets: [...prev.buckets, newBucket],
+            }
+          : prev
+      );
+      setActiveBucketId(newBucket.id);
+      setCurrentFolderId(null);
+      setSearchQuery('');
+      pushToast(
+        'success',
+        `Bucket "${name}" dibuat`,
+        'Tersimpan di PostgreSQL & siap digunakan.'
+      );
+    } catch {
+      pushToast('error', `Gagal membuat bucket "${name}"`);
+    }
   };
 
-  const handleCreateFolder = (name: string) => {
-    if (!activeBucket) return;
+  const handleCreateFolder = async (name: string) => {
+    if (!activeBucket || !session) return;
     const newFolder: FolderNode = {
       id: createUniqueId('fld'),
       bucketId: activeBucket.id,
@@ -439,14 +562,23 @@ export default function App() {
       name,
       createdAt: new Date().toISOString(),
     };
-    updateMetadata((prev) => ({
-      ...prev,
-      folders: [...prev.folders, newFolder],
-    }));
-    pushToast('success', `Folder "${name}" dibuat`);
+    try {
+      await createFolderRecord(session.user.id, newFolder);
+      setMetadata((prev) =>
+        prev
+          ? {
+              ...prev,
+              folders: [...prev.folders, newFolder],
+            }
+          : prev
+      );
+      pushToast('success', `Folder "${name}" dibuat`);
+    } catch {
+      pushToast('error', `Gagal membuat folder "${name}"`);
+    }
   };
 
-  const handleQuickFolderAction = (
+  const handleQuickFolderAction = async (
     folderName: string,
     existingFolder?: FolderNode
   ) => {
@@ -454,7 +586,7 @@ export default function App() {
       handleNavigateFolder(existingFolder.id);
       return;
     }
-    if (!activeBucket) return;
+    if (!activeBucket || !session) return;
     const newFolder: FolderNode = {
       id: createUniqueId('fld'),
       bucketId: activeBucket.id,
@@ -462,16 +594,25 @@ export default function App() {
       name: folderName,
       createdAt: new Date().toISOString(),
     };
-    updateMetadata((prev) => ({
-      ...prev,
-      folders: [...prev.folders, newFolder],
-    }));
-    pushToast('success', `Folder akademik "${folderName}" ditambahkan`);
+    try {
+      await createFolderRecord(session.user.id, newFolder);
+      setMetadata((prev) =>
+        prev
+          ? {
+              ...prev,
+              folders: [...prev.folders, newFolder],
+            }
+          : prev
+      );
+      pushToast('success', `Folder akademik "${folderName}" ditambahkan`);
+    } catch {
+      pushToast('error', `Gagal membuat folder "${folderName}"`);
+    }
   };
 
   const handleUploadFiles = useCallback(
     async (fileList: FileList | File[]) => {
-      if (!activeBucket || !metadata) return;
+      if (!activeBucket || !metadata || !session) return;
       const incoming = Array.from(fileList);
       if (incoming.length === 0) return;
 
@@ -505,35 +646,44 @@ export default function App() {
 
           const fileId = createUniqueId('file');
           const mimeType = inferMimeType(finalName, rawFile.type);
-          await putBlob(fileId, rawFile);
 
-          newEntries.push({
-            id: fileId,
-            bucketId: activeBucket.id,
-            folderId: currentFolderId,
-            name: finalName,
-            mimeType,
-            size: rawFile.size,
-            extension: getFileExtension(finalName),
-            createdAt: new Date().toISOString(),
-          });
+          const saved = await uploadFileRecord(
+            session.user.id,
+            {
+              id: fileId,
+              bucketId: activeBucket.id,
+              folderId: currentFolderId,
+              name: finalName,
+              mimeType,
+              size: rawFile.size,
+              extension: getFileExtension(finalName),
+              createdAt: new Date().toISOString(),
+            },
+            rawFile
+          );
+
+          newEntries.push(saved);
         }
 
-        updateMetadata((prev) => ({
-          ...prev,
-          files: [...prev.files, ...newEntries],
-        }));
+        setMetadata((prev) =>
+          prev
+            ? {
+                ...prev,
+                files: [...prev.files, ...newEntries],
+              }
+            : prev
+        );
 
         pushToast(
           'success',
           `${newEntries.length} berkas berhasil diunggah`,
-          `Tersimpan di ${currentPathLabel}`
+          `Tersimpan di Supabase Storage (${currentPathLabel})`
         );
       } catch {
         pushToast(
           'error',
           'Gagal mengunggah berkas',
-          'Terjadi kendala saat menulis data biner ke penyimpanan browser.'
+          'Pastikan bucket Storage "edubucket-files" dan kebijakan RLS telah aktif.'
         );
       }
     },
@@ -543,19 +693,19 @@ export default function App() {
       currentPathLabel,
       metadata,
       pushToast,
-      updateMetadata,
+      session,
     ]
   );
 
   const handleDownloadFile = useCallback(
     async (file: FileObject) => {
       try {
-        const blob = await getBlob(file.id);
+        const blob = await getBlob(file);
         if (!blob) {
           pushToast(
             'error',
             'Berkas tidak ditemukan',
-            'Data biner tidak tersedia di IndexedDB.'
+            'Data biner tidak tersedia di Supabase Storage.'
           );
           return;
         }
@@ -595,45 +745,63 @@ export default function App() {
     [globalFolderPathMap, metadata, pushToast]
   );
 
-  const handleRenameObject = (newName: string) => {
-    if (!renameTarget) return;
+  const handleRenameObject = async (newName: string) => {
+    if (!renameTarget || !session) return;
     if (renameTarget.kind === 'folder') {
       const targetId = renameTarget.folder.id;
-      updateMetadata((prev) => ({
-        ...prev,
-        folders: prev.folders.map((f) =>
-          f.id === targetId ? { ...f, name: newName } : f
-        ),
-      }));
-      pushToast('success', `Folder diubah menjadi "${newName}"`);
+      try {
+        await renameFolderRecord(session.user.id, targetId, newName);
+        setMetadata((prev) =>
+          prev
+            ? {
+                ...prev,
+                folders: prev.folders.map((f) =>
+                  f.id === targetId ? { ...f, name: newName } : f
+                ),
+              }
+            : prev
+        );
+        pushToast('success', `Folder diubah menjadi "${newName}"`);
+      } catch {
+        pushToast('error', 'Gagal mengubah nama folder');
+      }
     } else {
       const targetId = renameTarget.file.id;
       const newExt = getFileExtension(newName);
       const newMime = inferMimeType(newName, renameTarget.file.mimeType);
-      updateMetadata((prev) => ({
-        ...prev,
-        files: prev.files.map((f) =>
-          f.id === targetId
-            ? { ...f, name: newName, extension: newExt, mimeType: newMime }
-            : f
-        ),
-      }));
-      if (previewFile?.id === targetId) {
-        setPreviewFile((prev) =>
+      try {
+        await renameFileRecord(session.user.id, targetId, newName, newExt, newMime);
+        setMetadata((prev) =>
           prev
-            ? { ...prev, name: newName, extension: newExt, mimeType: newMime }
-            : null
+            ? {
+                ...prev,
+                files: prev.files.map((f) =>
+                  f.id === targetId
+                    ? { ...f, name: newName, extension: newExt, mimeType: newMime }
+                    : f
+                ),
+              }
+            : prev
         );
+        if (previewFile?.id === targetId) {
+          setPreviewFile((prev) =>
+            prev
+              ? { ...prev, name: newName, extension: newExt, mimeType: newMime }
+              : null
+          );
+        }
+        pushToast('success', `Berkas diubah menjadi "${newName}"`);
+      } catch {
+        pushToast('error', 'Gagal mengubah nama berkas');
       }
-      pushToast('success', `Berkas diubah menjadi "${newName}"`);
     }
   };
 
-  const handleMoveObjects = (
+  const handleMoveObjects = async (
     targetBucketId: string,
     targetFolderId: string | null
   ) => {
-    if (!moveTargets || !metadata) return;
+    if (!moveTargets || !metadata || !session) return;
 
     const topFolderSet = new Set(moveTargets.folderIds);
     const directFileSet = new Set(moveTargets.fileIds);
@@ -646,55 +814,83 @@ export default function App() {
       }
     }
 
-    updateMetadata((prev) => ({
-      ...prev,
-      folders: prev.folders.map((fld) => {
-        if (topFolderSet.has(fld.id)) {
-          return {
-            ...fld,
-            bucketId: targetBucketId,
-            parentId: targetFolderId,
-          };
-        }
-        if (allAffectedFolderIds.has(fld.id)) {
-          return {
-            ...fld,
-            bucketId: targetBucketId,
-          };
-        }
-        return fld;
-      }),
-      files: prev.files.map((fl) => {
-        if (directFileSet.has(fl.id)) {
-          return {
-            ...fl,
-            bucketId: targetBucketId,
-            folderId: targetFolderId,
-          };
-        }
-        if (fl.folderId && allAffectedFolderIds.has(fl.folderId)) {
-          return {
-            ...fl,
-            bucketId: targetBucketId,
-          };
-        }
-        return fl;
-      }),
-    }));
-
-    setSelectedFolderIds([]);
-    setSelectedFileIds([]);
-
-    const targetBucketName =
-      metadata.buckets.find((b) => b.id === targetBucketId)?.name ?? 'bucket';
-    const targetFolderPath = targetFolderId
-      ? globalFolderPathMap.get(targetFolderId)
-      : '';
-    pushToast(
-      'success',
-      'Objek berhasil dipindahkan',
-      `Tujuan: ${targetBucketName}${targetFolderPath ? ` / ${targetFolderPath}` : ''}`
+    const descendantOnlyFolderIds = Array.from(allAffectedFolderIds).filter(
+      (id) => !topFolderSet.has(id)
     );
+    const descendantFolderFileIds = metadata.files
+      .filter(
+        (fl) =>
+          !directFileSet.has(fl.id) &&
+          Boolean(fl.folderId && allAffectedFolderIds.has(fl.folderId))
+      )
+      .map((fl) => fl.id);
+
+    try {
+      await moveRecords(session.user.id, {
+        topFolderIds: moveTargets.folderIds,
+        descendantOnlyFolderIds,
+        directFileIds: moveTargets.fileIds,
+        descendantFolderFileIds,
+        targetBucketId,
+        targetFolderId,
+      });
+
+      setMetadata((prev) =>
+        prev
+          ? {
+              ...prev,
+              folders: prev.folders.map((fld) => {
+                if (topFolderSet.has(fld.id)) {
+                  return {
+                    ...fld,
+                    bucketId: targetBucketId,
+                    parentId: targetFolderId,
+                  };
+                }
+                if (allAffectedFolderIds.has(fld.id)) {
+                  return {
+                    ...fld,
+                    bucketId: targetBucketId,
+                  };
+                }
+                return fld;
+              }),
+              files: prev.files.map((fl) => {
+                if (directFileSet.has(fl.id)) {
+                  return {
+                    ...fl,
+                    bucketId: targetBucketId,
+                    folderId: targetFolderId,
+                  };
+                }
+                if (fl.folderId && allAffectedFolderIds.has(fl.folderId)) {
+                  return {
+                    ...fl,
+                    bucketId: targetBucketId,
+                  };
+                }
+                return fl;
+              }),
+            }
+          : prev
+      );
+
+      setSelectedFolderIds([]);
+      setSelectedFileIds([]);
+
+      const targetBucketName =
+        metadata.buckets.find((b) => b.id === targetBucketId)?.name ?? 'bucket';
+      const targetFolderPath = targetFolderId
+        ? globalFolderPathMap.get(targetFolderId)
+        : '';
+      pushToast(
+        'success',
+        'Objek berhasil dipindahkan',
+        `Tujuan: ${targetBucketName}${targetFolderPath ? ` / ${targetFolderPath}` : ''}`
+      );
+    } catch {
+      pushToast('error', 'Gagal memindahkan objek');
+    }
   };
 
   const handleExportManifest = () => {
@@ -728,107 +924,145 @@ export default function App() {
   };
 
   const handleExecuteConfirm = async () => {
-    if (!confirmState || !metadata) return;
+    if (!confirmState || !metadata || !session) return;
 
-    if (confirmState.kind === 'bucket') {
-      const targetId = confirmState.bucket.id;
-      const targetName = confirmState.bucket.name;
-      const fileIdsToDelete = metadata.files
-        .filter((f) => f.bucketId === targetId)
-        .map((f) => f.id);
+    try {
+      if (confirmState.kind === 'bucket') {
+        const targetId = confirmState.bucket.id;
+        const targetName = confirmState.bucket.name;
+        const storagePathsToDelete = metadata.files
+          .filter((f) => f.bucketId === targetId && Boolean(f.storagePath))
+          .map((f) => f.storagePath as string);
 
-      await deleteBlobs(fileIdsToDelete);
+        await deleteBucketRecord(session.user.id, targetId, storagePathsToDelete);
 
-      const remainingBuckets = metadata.buckets.filter((b) => b.id !== targetId);
-      updateMetadata((prev) => ({
-        ...prev,
-        buckets: prev.buckets.filter((b) => b.id !== targetId),
-        folders: prev.folders.filter((fld) => fld.bucketId !== targetId),
-        files: prev.files.filter((fl) => fl.bucketId !== targetId),
-      }));
+        const remainingBuckets = metadata.buckets.filter((b) => b.id !== targetId);
+        setMetadata((prev) =>
+          prev
+            ? {
+                ...prev,
+                buckets: prev.buckets.filter((b) => b.id !== targetId),
+                folders: prev.folders.filter((fld) => fld.bucketId !== targetId),
+                files: prev.files.filter((fl) => fl.bucketId !== targetId),
+              }
+            : prev
+        );
 
-      if (activeBucketId === targetId) {
-        setActiveBucketId(remainingBuckets[0]?.id ?? '');
-        setCurrentFolderId(null);
-        setSearchQuery('');
-      }
-      pushToast('info', `Bucket "${targetName}" dihapus`);
-    } else if (confirmState.kind === 'folder') {
-      const folderIdsToDelete = collectDescendantFolderIds(
-        confirmState.folder.id,
-        metadata.folders
-      );
-      const idSet = new Set(folderIdsToDelete);
-      const fileIdsToDelete = metadata.files
-        .filter((f) => f.folderId && idSet.has(f.folderId))
-        .map((f) => f.id);
-
-      await deleteBlobs(fileIdsToDelete);
-
-      updateMetadata((prev) => ({
-        ...prev,
-        folders: prev.folders.filter((fld) => !idSet.has(fld.id)),
-        files: prev.files.filter((fl) => !fl.folderId || !idSet.has(fl.folderId)),
-      }));
-
-      if (currentFolderId && idSet.has(currentFolderId)) {
-        setCurrentFolderId(confirmState.folder.parentId);
-      }
-      pushToast('info', `Folder "${confirmState.folder.name}" dihapus`);
-    } else if (confirmState.kind === 'file') {
-      const targetFile = confirmState.file;
-      await deleteBlobs([targetFile.id]);
-      updateMetadata((prev) => ({
-        ...prev,
-        files: prev.files.filter((f) => f.id !== targetFile.id),
-      }));
-      if (previewFile?.id === targetFile.id) {
-        setPreviewFile(null);
-      }
-      pushToast('info', `Berkas "${targetFile.name}" dihapus`);
-    } else if (confirmState.kind === 'bulk-delete') {
-      const allFolderIds = new Set<string>();
-      for (const fid of confirmState.folderIds) {
-        for (const desc of collectDescendantFolderIds(fid, metadata.folders)) {
-          allFolderIds.add(desc);
+        if (activeBucketId === targetId) {
+          setActiveBucketId(remainingBuckets[0]?.id ?? '');
+          setCurrentFolderId(null);
+          setSearchQuery('');
         }
-      }
-      const directFiles = new Set(confirmState.fileIds);
-      const fileIdsToDelete = metadata.files
-        .filter(
+        pushToast('info', `Bucket "${targetName}" dihapus`);
+      } else if (confirmState.kind === 'folder') {
+        const folderIdsToDelete = collectDescendantFolderIds(
+          confirmState.folder.id,
+          metadata.folders
+        );
+        const idSet = new Set(folderIdsToDelete);
+        const storagePathsToDelete = metadata.files
+          .filter((f) => f.folderId && idSet.has(f.folderId) && Boolean(f.storagePath))
+          .map((f) => f.storagePath as string);
+
+        await deleteFolderTreeRecords(
+          session.user.id,
+          folderIdsToDelete,
+          storagePathsToDelete
+        );
+
+        setMetadata((prev) =>
+          prev
+            ? {
+                ...prev,
+                folders: prev.folders.filter((fld) => !idSet.has(fld.id)),
+                files: prev.files.filter((fl) => !fl.folderId || !idSet.has(fl.folderId)),
+              }
+            : prev
+        );
+
+        if (currentFolderId && idSet.has(currentFolderId)) {
+          setCurrentFolderId(confirmState.folder.parentId);
+        }
+        pushToast('info', `Folder "${confirmState.folder.name}" dihapus`);
+      } else if (confirmState.kind === 'file') {
+        const targetFile = confirmState.file;
+        await deleteFileRecords(
+          session.user.id,
+          [targetFile.id],
+          targetFile.storagePath ? [targetFile.storagePath] : []
+        );
+        setMetadata((prev) =>
+          prev
+            ? {
+                ...prev,
+                files: prev.files.filter((f) => f.id !== targetFile.id),
+              }
+            : prev
+        );
+        if (previewFile?.id === targetFile.id) {
+          setPreviewFile(null);
+        }
+        pushToast('info', `Berkas "${targetFile.name}" dihapus`);
+      } else if (confirmState.kind === 'bulk-delete') {
+        const allFolderIds = new Set<string>();
+        for (const fid of confirmState.folderIds) {
+          for (const desc of collectDescendantFolderIds(fid, metadata.folders)) {
+            allFolderIds.add(desc);
+          }
+        }
+        const directFiles = new Set(confirmState.fileIds);
+        const affectedFiles = metadata.files.filter(
           (f) =>
             directFiles.has(f.id) || (f.folderId && allFolderIds.has(f.folderId))
-        )
-        .map((f) => f.id);
+        );
+        const fileDeleteSet = new Set(affectedFiles.map((f) => f.id));
+        const storagePathsToDelete = affectedFiles
+          .map((f) => f.storagePath)
+          .filter((p): p is string => Boolean(p));
 
-      await deleteBlobs(fileIdsToDelete);
-      const fileDeleteSet = new Set(fileIdsToDelete);
+        await deleteFileRecords(
+          session.user.id,
+          Array.from(fileDeleteSet),
+          storagePathsToDelete
+        );
+        await deleteFolderTreeRecords(
+          session.user.id,
+          Array.from(allFolderIds),
+          []
+        );
 
-      updateMetadata((prev) => ({
-        ...prev,
-        folders: prev.folders.filter((fld) => !allFolderIds.has(fld.id)),
-        files: prev.files.filter((fl) => !fileDeleteSet.has(fl.id)),
-      }));
+        setMetadata((prev) =>
+          prev
+            ? {
+                ...prev,
+                folders: prev.folders.filter((fld) => !allFolderIds.has(fld.id)),
+                files: prev.files.filter((fl) => !fileDeleteSet.has(fl.id)),
+              }
+            : prev
+        );
 
-      setSelectedFolderIds([]);
-      setSelectedFileIds([]);
-      pushToast(
-        'info',
-        `${confirmState.folderIds.length + confirmState.fileIds.length} objek terpilih dihapus`
-      );
-    } else if (confirmState.kind === 'reset') {
-      const fresh = await resetStorageToDemo();
-      setMetadata(fresh);
-      setActiveBucketId(fresh.buckets[0]?.id ?? '');
-      setCurrentFolderId(null);
-      setSearchQuery('');
-      setTypeFilter('all');
-      setPreviewFile(null);
-      pushToast(
-        'success',
-        'Penyimpanan direset ke data demo awal',
-        '5 bucket akademik beserta contoh folder dan berkas telah dipulihkan.'
-      );
+        setSelectedFolderIds([]);
+        setSelectedFileIds([]);
+        pushToast(
+          'info',
+          `${confirmState.folderIds.length + confirmState.fileIds.length} objek terpilih dihapus`
+        );
+      } else if (confirmState.kind === 'reset') {
+        const fresh = await resetStorageToDemo(session.user.id);
+        setMetadata(fresh);
+        setActiveBucketId(fresh.buckets[0]?.id ?? '');
+        setCurrentFolderId(null);
+        setSearchQuery('');
+        setTypeFilter('all');
+        setPreviewFile(null);
+        pushToast(
+          'success',
+          'Penyimpanan direset ke data demo awal',
+          '5 bucket akademik beserta contoh folder dan berkas telah dipulihkan di Supabase.'
+        );
+      }
+    } catch {
+      pushToast('error', 'Operasi gagal dijalankan pada Supabase');
     }
 
     setConfirmState(null);
@@ -906,10 +1140,120 @@ export default function App() {
     }
   };
 
+  const handleSignOut = async () => {
+    if (!supabase) return;
+    await supabase.auth.signOut();
+    clearBlobCache();
+    setSession(null);
+    setMetadata(null);
+    setActiveBucketId('');
+    setCurrentFolderId(null);
+    setStorageLoadError(null);
+    setPreviewFile(null);
+    setIsMobileSidebarOpen(false);
+  };
+
+  if (authLoading) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#F8FAFC] text-xs font-medium text-slate-600">
+        Memeriksa sesi autentikasi Supabase...
+      </div>
+    );
+  }
+
+  if (!isSupabaseConfigured || !session) {
+    return <AuthGate />;
+  }
+
+  const handleCopySchemaSql = async () => {
+    try {
+      await navigator.clipboard.writeText(schemaSql);
+      setCopiedSchema(true);
+      window.setTimeout(() => setCopiedSchema(false), 2500);
+    } catch {
+      setShowSchemaPreview(true);
+    }
+  };
+
+  if (storageLoadError) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#F8FAFC] p-4">
+        <div className="w-full max-w-2xl rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
+          <div className="flex items-start gap-3.5">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[#EFF6FF] text-[#2563EB]">
+              <Database className="h-5 w-5" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <h1 className="font-display text-base font-semibold text-slate-900">
+                {storageLoadError === 'schema-missing'
+                  ? 'Skema Tabel atau Hak Akses Supabase Belum Lengkap'
+                  : 'Gagal Menghubungkan ke Database Supabase'}
+              </h1>
+              <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
+                {storageLoadError === 'schema-missing'
+                  ? 'Autentikasi berhasil, namun tabel PostgreSQL (buckets, folders, files), hak akses GRANT/RLS untuk pengguna terautentikasi, atau bucket Storage "edubucket-files" belum aktif. Salin skrip SQL di bawah, jalankan di Supabase Dashboard -> SQL Editor -> New Query, lalu klik Coba Muat Ulang.'
+                  : 'Terjadi kendala saat mengambil data bucket dari Supabase PostgreSQL. Periksa koneksi jaringan atau jalankan ulang skema SQL pada project Supabase Anda.'}
+              </p>
+
+              {storageErrorDetail && (
+                <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 font-mono text-[11px] text-amber-900 break-words">
+                  Detail: {storageErrorDetail}
+                </div>
+              )}
+
+              <div className="mt-4 flex flex-wrap items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => void handleCopySchemaSql()}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#2563EB] px-4 py-2 text-xs font-medium text-white hover:bg-[#1D4ED8] cursor-pointer"
+                >
+                  {copiedSchema ? (
+                    <Check className="h-3.5 w-3.5" />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5" />
+                  )}
+                  <span>{copiedSchema ? 'Skema SQL Disalin' : 'Salin Skema SQL'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowSchemaPreview((prev) => !prev)}
+                  className="rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  {showSchemaPreview ? 'Sembunyikan SQL' : 'Lihat SQL'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setReloadNonce((n) => n + 1)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  <span>Coba Muat Ulang</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleSignOut()}
+                  className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  Keluar
+                </button>
+              </div>
+
+              {showSchemaPreview && (
+                <pre className="mt-4 max-h-72 overflow-auto rounded-lg border border-slate-200 bg-slate-900 p-3.5 font-mono text-[11px] leading-relaxed text-slate-100">
+                  {schemaSql}
+                </pre>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   if (!metadata) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[#F8FAFC] text-xs font-medium text-slate-600">
-        Mempersiapkan penyimpanan bucket institusi...
+        Mempersiapkan bucket & data demo di Supabase Storage...
       </div>
     );
   }
@@ -970,7 +1314,7 @@ export default function App() {
       return {
         title: `Hapus folder "${confirmState.folder.name}"?`,
         description:
-          'Seluruh sub-folder dan berkas di dalam folder ini akan ikut dihapus dari penyimpanan browser.',
+          'Seluruh sub-folder dan berkas di dalam folder ini akan ikut dihapus permanen dari database dan Supabase Storage.',
         confirmLabel: 'Ya, Hapus Folder',
       };
     }
@@ -978,7 +1322,7 @@ export default function App() {
       return {
         title: `Hapus berkas "${confirmState.file.name}"?`,
         description:
-          'Berkas akan dihapus permanen dari penyimpanan lokal dan kapasitas bucket diperbarui.',
+          'Berkas akan dihapus permanen dari Supabase Storage dan kapasitas bucket diperbarui.',
         confirmLabel: 'Ya, Hapus Berkas',
       };
     }
@@ -987,14 +1331,14 @@ export default function App() {
       return {
         title: `Hapus ${total} objek terpilih?`,
         description:
-          'Seluruh folder, sub-folder, dan berkas yang dipilih akan dihapus permanen dari penyimpanan lokal.',
+          'Seluruh folder, sub-folder, dan berkas yang dipilih akan dihapus permanen dari database dan Supabase Storage.',
         confirmLabel: `Hapus ${total} Objek`,
       };
     }
     return {
       title: 'Reset seluruh penyimpanan ke data demo awal?',
       description:
-        'Semua bucket, folder, dan berkas unggahan saat ini akan diganti kembali dengan 5 bucket standar institusi beserta berkas contoh.',
+        'Semua bucket, folder, dan berkas unggahan akun Anda saat ini akan diganti kembali dengan 5 bucket standar institusi beserta berkas contoh.',
       confirmLabel: 'Reset Data Demo',
     };
   })();
@@ -1027,6 +1371,12 @@ export default function App() {
         statsByBucket={statsByBucket}
         totalStorageBytes={totalStorageBytes}
         totalObjectCount={totalObjectCount}
+        userEmail={session.user.email ?? 'Pengguna'}
+        userName={
+          typeof session.user.user_metadata?.full_name === 'string'
+            ? session.user.user_metadata.full_name
+            : undefined
+        }
         isOpenMobile={isMobileSidebarOpen}
         onCloseMobile={() => setIsMobileSidebarOpen(false)}
         onSelectBucket={handleSelectBucket}
@@ -1036,6 +1386,7 @@ export default function App() {
         }
         onRequestResetDemo={() => setConfirmState({ kind: 'reset' })}
         onOpenStorageSummary={() => setIsStorageSummaryOpen(true)}
+        onSignOut={() => void handleSignOut()}
       />
 
       {/* Right Workspace Panel */}
@@ -1288,7 +1639,7 @@ export default function App() {
               Simulasi Cloud Bucket Storage · Program Studi Sistem Informasi S-1, Fakultas Ilmu Komputer, Universitas Pamulang
             </span>
             <span className="font-mono text-slate-400">
-              localStorage + IndexedDB Persistence
+              Supabase Storage + PostgreSQL
             </span>
           </div>
         </footer>

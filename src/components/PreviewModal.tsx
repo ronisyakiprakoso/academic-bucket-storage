@@ -58,12 +58,12 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
       setTextContent(null);
 
       try {
-        const blob = await getBlob(file.id);
+        const blob = await getBlob(file);
         if (!active) return;
 
         if (!blob) {
           setErrorMsg(
-            'Data biner berkas tidak ditemukan di IndexedDB. Silakan unggah ulang atau reset data demo.'
+            'Data biner berkas tidak ditemukan di Supabase Storage. Silakan unggah ulang atau reset data demo.'
           );
           setLoading(false);
           return;
@@ -89,7 +89,7 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
         }
       } catch {
         if (active) {
-          setErrorMsg('Gagal memuat pratinjau berkas dari penyimpanan lokal.');
+          setErrorMsg('Gagal memuat pratinjau berkas dari Supabase Storage.');
         }
       } finally {
         if (active) {
@@ -248,7 +248,7 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
                     {file.name}
                   </h3>
                   <p className="mt-1 text-xs leading-relaxed text-slate-600">
-                    Format dokumen Office ({getReadableFileType(file.extension)}) tersimpan utuh di penyimpanan objek browser dan siap diunduh untuk dibuka di Microsoft Office atau Google Workspace.
+                    Format dokumen Office ({getReadableFileType(file.extension)}) tersimpan utuh di Supabase Storage dan siap diunduh untuk dibuka di Microsoft Office atau Google Workspace.
                   </p>
                 </div>
               </div>

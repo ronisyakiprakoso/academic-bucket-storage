@@ -47,7 +47,7 @@ const FileThumbnailStage: React.FC<FileThumbnailStageProps> = ({
       return;
     }
 
-    getBlob(file.id)
+    getBlob(file)
       .then((blob) => {
         if (!active || !blob) return;
         url = URL.createObjectURL(blob);
@@ -61,7 +61,7 @@ const FileThumbnailStage: React.FC<FileThumbnailStageProps> = ({
       active = false;
       if (url) URL.revokeObjectURL(url);
     };
-  }, [file.id, isImage]);
+  }, [file, isImage]);
 
   return (
     <button
