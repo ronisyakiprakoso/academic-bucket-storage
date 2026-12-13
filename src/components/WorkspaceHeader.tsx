@@ -205,10 +205,15 @@ export const WorkspaceHeader: React.FC<WorkspaceHeaderProps> = ({
 
           {/* Search Input + Scope Toggle */}
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center shrink-0">
-            <div className="flex items-center rounded-lg border border-slate-200 bg-slate-100 p-0.5 shrink-0">
+            <div
+              className="flex items-center rounded-lg border border-slate-200 bg-slate-100 p-0.5 shrink-0"
+              role="group"
+              aria-label="Cakupan pencarian dan filter berkas"
+            >
               <button
                 type="button"
                 onClick={() => onSearchScopeChange('bucket')}
+                title="Cari nama dan filter tipe berkas hanya di bucket aktif"
                 className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   searchScope === 'bucket'
                     ? 'bg-white text-slate-900 shadow-xs'
@@ -220,6 +225,7 @@ export const WorkspaceHeader: React.FC<WorkspaceHeaderProps> = ({
               <button
                 type="button"
                 onClick={() => onSearchScopeChange('global')}
+                title="Cari nama dan filter tipe berkas di seluruh bucket Anda"
                 className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   searchScope === 'global'
                     ? 'bg-white text-[#2563EB] shadow-xs'

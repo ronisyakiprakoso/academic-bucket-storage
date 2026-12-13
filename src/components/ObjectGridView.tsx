@@ -16,7 +16,9 @@ import {
   FileObject,
   FolderNode,
   ObjectTypeFilter,
+  SearchScope,
 } from '../types/storage';
+import { FileLocationMeta } from './ObjectTable';
 import {
   formatBytes,
   getFileCategory,
@@ -152,6 +154,9 @@ interface ObjectGridViewProps {
   allBucketFiles: FileObject[];
   totalUnfilteredCount: number;
   typeFilter: ObjectTypeFilter;
+  searchScope?: SearchScope;
+  isCrossFolderFilter?: boolean;
+  fileLocationMap?: Record<string, FileLocationMeta>;
   selectedFolderIds: string[];
   selectedFileIds: string[];
   onToggleSelectFolder: (folderId: string) => void;
@@ -160,6 +165,8 @@ interface ObjectGridViewProps {
   onRequestBulkMove: () => void;
   onRequestBulkDelete: () => void;
   onOpenFolder: (folderId: string) => void;
+  onJumpToFileLocation?: (folderId: string | null, bucketId: string) => void;
+  onSwitchToGlobalScope?: () => void;
   onPreviewFile: (file: FileObject) => void;
   onDownloadFile: (file: FileObject) => void;
   onCopyFileUri: (file: FileObject) => void;
@@ -174,6 +181,23 @@ interface ObjectGridViewProps {
   onResetTypeFilter: () => void;
 }
 
+function getGridFilterLabel(filter: ObjectTypeFilter): string {
+  switch (filter) {
+    case 'pdf':
+      return 'PDF';
+    case 'office':
+      return 'Office';
+    case 'image':
+      return 'Gambar';
+    case 'text':
+      return 'Teks/CSV';
+    case 'folder':
+      return 'Folder';
+    default:
+      return 'Semua';
+  }
+}
+
 export const ObjectGridView: React.FC<ObjectGridViewProps> = ({
   folders,
   files,
@@ -181,6 +205,9 @@ export const ObjectGridView: React.FC<ObjectGridViewProps> = ({
   allBucketFiles,
   totalUnfilteredCount,
   typeFilter,
+  searchScope = 'bucket',
+  isCrossFolderFilter = false,
+  fileLocationMap,
   selectedFolderIds,
   selectedFileIds,
   onToggleSelectFolder,
@@ -189,6 +216,8 @@ export const ObjectGridView: React.FC<ObjectGridViewProps> = ({
   onRequestBulkMove,
   onRequestBulkDelete,
   onOpenFolder,
+  onJumpToFileLocation,
+  onSwitchToGlobalScope,
   onPreviewFile,
   onDownloadFile,
   onCopyFileUri,
@@ -203,23 +232,47 @@ export const ObjectGridView: React.FC<ObjectGridViewProps> = ({
   onResetTypeFilter,
 }) => {
   const visibleCount = folders.length + files.length;
+  const filterLabel = getGridFilterLabel(typeFilter);
 
-  if (visibleCount === 0 && totalUnfilteredCount > 0 && typeFilter !== 'all') {
+  if (
+    visibleCount === 0 &&
+    typeFilter !== 'all' &&
+    (totalUnfilteredCount > 0 || isCrossFolderFilter)
+  ) {
     return (
       <div className="rounded-lg border border-slate-200 bg-white px-6 py-12 text-center">
         <p className="text-sm font-medium text-slate-800">
-          Tidak ada objek sesuai filter yang dipilih
+          {isCrossFolderFilter
+            ? `Tidak ada berkas kategori ${filterLabel}`
+            : 'Tidak ada objek sesuai filter yang dipilih'}
         </p>
         <p className="mt-1 text-xs text-slate-500">
-          Terdapat {totalUnfilteredCount} objek di direktori ini pada kategori lainnya.
+          {isCrossFolderFilter
+            ? searchScope === 'global'
+              ? `Belum ditemukan berkas ${filterLabel} di seluruh bucket Anda.`
+              : `Tidak ditemukan berkas ${filterLabel} pada cakupan "Bucket ini". Anda dapat mencari di "Semua bucket" atau menampilkan semua objek.`
+            : `Terdapat ${totalUnfilteredCount} objek di direktori ini pada kategori lainnya.`}
         </p>
-        <button
-          type="button"
-          onClick={onResetTypeFilter}
-          className="mt-4 rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-medium text-[#2563EB] hover:bg-[#EFF6FF] cursor-pointer"
-        >
-          Tampilkan Semua Objek
-        </button>
+        <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+          {isCrossFolderFilter &&
+            searchScope === 'bucket' &&
+            onSwitchToGlobalScope && (
+              <button
+                type="button"
+                onClick={onSwitchToGlobalScope}
+                className="rounded-lg bg-[#2563EB] px-4 py-2 text-xs font-medium text-white hover:bg-[#1D4ED8] cursor-pointer"
+              >
+                Cari di Semua Bucket
+              </button>
+            )}
+          <button
+            type="button"
+            onClick={onResetTypeFilter}
+            className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-medium text-[#2563EB] hover:bg-[#EFF6FF] cursor-pointer"
+          >
+            Tampilkan Semua Objek
+          </button>
+        </div>
       </div>
     );
   }
@@ -262,6 +315,28 @@ export const ObjectGridView: React.FC<ObjectGridViewProps> = ({
 
   return (
     <div className="space-y-4">
+      {isCrossFolderFilter && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50/70 px-4 py-2.5 text-xs text-slate-600">
+          <div className="flex flex-wrap items-center gap-2">
+            <span>
+              Filter <strong className="font-semibold text-slate-900">{filterLabel}</strong>{' '}
+              ({searchScope === 'global' ? 'di semua bucket' : 'termasuk sub-folder'})
+            </span>
+            <span aria-hidden="true">·</span>
+            <span className="tabular-nums font-medium text-slate-700">
+              {files.length} berkas
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={onResetTypeFilter}
+            className="text-xs font-medium text-[#2563EB] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            Tampilkan semua objek
+          </button>
+        </div>
+      )}
+
       {totalSelected > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#2563EB]/20 bg-[#EFF6FF] px-4 py-2.5 text-xs">
           <span className="font-medium text-[#1D4ED8] tabular-nums">
@@ -403,6 +478,7 @@ export const ObjectGridView: React.FC<ObjectGridViewProps> = ({
             {files.map((file) => {
               const isSelected = fileIdSet.has(file.id);
               const ext = file.extension.toLowerCase();
+              const location = isCrossFolderFilter ? fileLocationMap?.[file.id] : undefined;
 
               return (
                 <div
@@ -459,6 +535,25 @@ export const ObjectGridView: React.FC<ObjectGridViewProps> = ({
                           {formatBytes(file.size)}
                         </span>
                       </div>
+
+                      {location && (
+                        <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
+                          <span className="truncate font-mono" title={location.relativePath}>
+                            {location.relativePath}
+                          </span>
+                          {onJumpToFileLocation && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onJumpToFileLocation(file.folderId, location.bucketId)
+                              }
+                              className="font-medium text-[#2563EB] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+                            >
+                              Buka lokasi
+                            </button>
+                          )}
+                        </div>
+                      )}
                     </div>
 
                     <div className="mt-3 flex items-center justify-between border-t border-slate-100 pt-2.5">

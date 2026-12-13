@@ -48,7 +48,7 @@ import { BucketSidebar } from './components/BucketSidebar';
 import { WorkspaceHeader } from './components/WorkspaceHeader';
 import { QuickFolderBar } from './components/QuickFolderBar';
 import { DropUploadZone } from './components/DropUploadZone';
-import { ObjectTable } from './components/ObjectTable';
+import { FileLocationMeta, ObjectTable } from './components/ObjectTable';
 import { ObjectGridView } from './components/ObjectGridView';
 import { DirectoryTreeView } from './components/DirectoryTreeView';
 import {
@@ -159,11 +159,11 @@ export default function App() {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
-  // Clear selection on directory change
+  // Clear selection on directory, filter, or scope change
   useEffect(() => {
     setSelectedFolderIds([]);
     setSelectedFileIds([]);
-  }, [activeBucketId, currentFolderId]);
+  }, [activeBucketId, currentFolderId, typeFilter, searchScope]);
 
   // Subscribe to Supabase Auth session and validate that user still exists in auth.users
   useEffect(() => {
@@ -394,13 +394,38 @@ export default function App() {
     return list;
   }, [unfilteredCurrentFolders, typeFilter, sortBy]);
 
+  const isCrossFolderFilter =
+    typeFilter === 'pdf' ||
+    typeFilter === 'office' ||
+    typeFilter === 'image' ||
+    typeFilter === 'text';
+
   const currentFiles = useMemo(() => {
     if (typeFilter === 'folder') return [];
+
+    let sourceFiles = unfilteredCurrentFiles;
+    if (isCrossFolderFilter) {
+      if (searchScope === 'global') {
+        sourceFiles = metadata?.files ?? [];
+      } else if (currentFolderId === null) {
+        sourceFiles = activeBucketFiles;
+      } else {
+        const descendantIds = new Set(
+          collectDescendantFolderIds(currentFolderId, activeBucketFolders)
+        );
+        sourceFiles = activeBucketFiles.filter(
+          (f) => f.folderId !== null && descendantIds.has(f.folderId)
+        );
+      }
+    }
+
     const filtered =
       typeFilter === 'all'
-        ? unfilteredCurrentFiles
-        : unfilteredCurrentFiles.filter(
-            (f) => getFileCategory(f.extension) === typeFilter
+        ? sourceFiles
+        : sourceFiles.filter(
+            (f) =>
+              getFileCategory(f.extension || getFileExtension(f.name)) ===
+              typeFilter
           );
 
     const list = [...filtered];
@@ -413,7 +438,36 @@ export default function App() {
       return a.name.localeCompare(b.name);
     });
     return list;
-  }, [unfilteredCurrentFiles, typeFilter, sortBy]);
+  }, [
+    typeFilter,
+    isCrossFolderFilter,
+    searchScope,
+    metadata,
+    currentFolderId,
+    activeBucketFolders,
+    activeBucketFiles,
+    unfilteredCurrentFiles,
+    sortBy,
+  ]);
+
+  const fileLocationMap = useMemo(() => {
+    const map: Record<string, FileLocationMeta> = {};
+    if (!isCrossFolderFilter || !metadata) return map;
+    const bucketMap = new Map(metadata.buckets.map((b) => [b.id, b]));
+    for (const fl of currentFiles) {
+      const b = bucketMap.get(fl.bucketId);
+      if (!b) continue;
+      const folderPath = fl.folderId
+        ? globalFolderPathMap.get(fl.folderId) || ''
+        : '';
+      map[fl.id] = {
+        bucketId: b.id,
+        bucketName: b.name,
+        relativePath: folderPath ? `${b.name} / ${folderPath}` : `${b.name} (Root)`,
+      };
+    }
+    return map;
+  }, [isCrossFolderFilter, metadata, currentFiles, globalFolderPathMap]);
 
   // Cross-folder real-time search (active bucket OR all buckets)
   const searchResults = useMemo<SearchMatchItem[]>(() => {
@@ -491,6 +545,11 @@ export default function App() {
     }
     setCurrentFolderId(folderId);
     setSearchQuery('');
+  };
+
+  const handleJumpToFileLocation = (folderId: string | null, bucketId: string) => {
+    handleNavigateFolder(folderId, bucketId);
+    setTypeFilter('all');
   };
 
   const handleToggleBucketAccess = async () => {
@@ -1498,6 +1557,8 @@ export default function App() {
                   searchQuery={searchQuery}
                   searchScope={searchScope}
                   searchResults={searchResults}
+                  isCrossFolderFilter={isCrossFolderFilter}
+                  fileLocationMap={fileLocationMap}
                   selectedFolderIds={selectedFolderIds}
                   selectedFileIds={selectedFileIds}
                   onToggleSelectFolder={toggleSelectFolder}
@@ -1527,6 +1588,8 @@ export default function App() {
                   onJumpToSearchFolder={(folderId, bucketId) =>
                     handleNavigateFolder(folderId, bucketId)
                   }
+                  onJumpToFileLocation={handleJumpToFileLocation}
+                  onSwitchToGlobalScope={() => setSearchScope('global')}
                   onPreviewFile={(file) => setPreviewFile(file)}
                   onDownloadFile={(file) => void handleDownloadFile(file)}
                   onCopyFileUri={(file, bName) =>
@@ -1573,6 +1636,9 @@ export default function App() {
                     unfilteredCurrentFolders.length + unfilteredCurrentFiles.length
                   }
                   typeFilter={typeFilter}
+                  searchScope={searchScope}
+                  isCrossFolderFilter={isCrossFolderFilter}
+                  fileLocationMap={fileLocationMap}
                   selectedFolderIds={selectedFolderIds}
                   selectedFileIds={selectedFileIds}
                   onToggleSelectFolder={toggleSelectFolder}
@@ -1596,6 +1662,8 @@ export default function App() {
                     })
                   }
                   onOpenFolder={(folderId) => handleNavigateFolder(folderId)}
+                  onJumpToFileLocation={handleJumpToFileLocation}
+                  onSwitchToGlobalScope={() => setSearchScope('global')}
                   onPreviewFile={(file) => setPreviewFile(file)}
                   onDownloadFile={(file) => void handleDownloadFile(file)}
                   onCopyFileUri={(file) => void handleCopyFileUri(file)}

@@ -26,6 +26,12 @@ import {
   getReadableFileType,
 } from '../utils/formatters';
 
+export interface FileLocationMeta {
+  bucketId: string;
+  bucketName: string;
+  relativePath: string;
+}
+
 interface ObjectTableProps {
   folders: FolderNode[];
   files: FileObject[];
@@ -34,6 +40,8 @@ interface ObjectTableProps {
   searchQuery: string;
   searchScope: SearchScope;
   searchResults: SearchMatchItem[];
+  isCrossFolderFilter?: boolean;
+  fileLocationMap?: Record<string, FileLocationMeta>;
   selectedFolderIds: string[];
   selectedFileIds: string[];
   onToggleSelectFolder: (folderId: string) => void;
@@ -44,6 +52,8 @@ interface ObjectTableProps {
   onRequestBulkDelete: () => void;
   onOpenFolder: (folderId: string, bucketId?: string) => void;
   onJumpToSearchFolder: (folderId: string | null, bucketId: string) => void;
+  onJumpToFileLocation?: (folderId: string | null, bucketId: string) => void;
+  onSwitchToGlobalScope?: () => void;
   onPreviewFile: (file: FileObject) => void;
   onDownloadFile: (file: FileObject) => void;
   onCopyFileUri: (file: FileObject, bucketName?: string, relativePath?: string) => void;
@@ -57,6 +67,23 @@ interface ObjectTableProps {
   onTriggerUpload: () => void;
   onClearSearch: () => void;
   onResetTypeFilter: () => void;
+}
+
+function getFilterLabel(filter: ObjectTypeFilter): string {
+  switch (filter) {
+    case 'pdf':
+      return 'PDF';
+    case 'office':
+      return 'Office';
+    case 'image':
+      return 'Gambar';
+    case 'text':
+      return 'Teks/CSV';
+    case 'folder':
+      return 'Folder';
+    default:
+      return 'Semua';
+  }
 }
 
 function renderFileIcon(extension: string) {
@@ -84,6 +111,8 @@ export const ObjectTable: React.FC<ObjectTableProps> = ({
   searchQuery,
   searchScope,
   searchResults,
+  isCrossFolderFilter = false,
+  fileLocationMap,
   selectedFolderIds,
   selectedFileIds,
   onToggleSelectFolder,
@@ -94,6 +123,8 @@ export const ObjectTable: React.FC<ObjectTableProps> = ({
   onRequestBulkDelete,
   onOpenFolder,
   onJumpToSearchFolder,
+  onJumpToFileLocation,
+  onSwitchToGlobalScope,
   onPreviewFile,
   onDownloadFile,
   onCopyFileUri,
@@ -295,23 +326,47 @@ export const ObjectTable: React.FC<ObjectTableProps> = ({
   }
 
   const visibleCount = folders.length + files.length;
+  const filterLabel = getFilterLabel(typeFilter);
 
-  if (visibleCount === 0 && totalUnfilteredCount > 0 && typeFilter !== 'all') {
+  if (
+    visibleCount === 0 &&
+    typeFilter !== 'all' &&
+    (totalUnfilteredCount > 0 || isCrossFolderFilter)
+  ) {
     return (
       <div className="rounded-lg border border-slate-200 bg-white px-6 py-12 text-center">
         <p className="text-sm font-medium text-slate-800">
-          Tidak ada objek sesuai filter yang dipilih
+          {isCrossFolderFilter
+            ? `Tidak ada berkas kategori ${filterLabel}`
+            : 'Tidak ada objek sesuai filter yang dipilih'}
         </p>
         <p className="mt-1 text-xs text-slate-500">
-          Terdapat {totalUnfilteredCount} objek di direktori ini pada kategori lainnya.
+          {isCrossFolderFilter
+            ? searchScope === 'global'
+              ? `Belum ditemukan berkas ${filterLabel} di seluruh bucket Anda.`
+              : `Tidak ditemukan berkas ${filterLabel} pada cakupan "Bucket ini". Anda dapat mencari di "Semua bucket" atau menampilkan semua objek.`
+            : `Terdapat ${totalUnfilteredCount} objek di direktori ini pada kategori lainnya.`}
         </p>
-        <button
-          type="button"
-          onClick={onResetTypeFilter}
-          className="mt-4 rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-medium text-[#2563EB] hover:bg-[#EFF6FF] cursor-pointer"
-        >
-          Tampilkan Semua Objek
-        </button>
+        <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+          {isCrossFolderFilter &&
+            searchScope === 'bucket' &&
+            onSwitchToGlobalScope && (
+              <button
+                type="button"
+                onClick={onSwitchToGlobalScope}
+                className="rounded-lg bg-[#2563EB] px-4 py-2 text-xs font-medium text-white hover:bg-[#1D4ED8] cursor-pointer"
+              >
+                Cari di Semua Bucket
+              </button>
+            )}
+          <button
+            type="button"
+            onClick={onResetTypeFilter}
+            className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-medium text-[#2563EB] hover:bg-[#EFF6FF] cursor-pointer"
+          >
+            Tampilkan Semua Objek
+          </button>
+        </div>
       </div>
     );
   }
@@ -358,6 +413,28 @@ export const ObjectTable: React.FC<ObjectTableProps> = ({
 
   return (
     <div className="overflow-hidden rounded-lg border border-slate-200 bg-white">
+      {isCrossFolderFilter && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50/70 px-4 py-2.5 text-xs text-slate-600">
+          <div className="flex flex-wrap items-center gap-2">
+            <span>
+              Filter <strong className="font-semibold text-slate-900">{filterLabel}</strong>{' '}
+              ({searchScope === 'global' ? 'di semua bucket' : 'termasuk sub-folder'})
+            </span>
+            <span aria-hidden="true">·</span>
+            <span className="tabular-nums font-medium text-slate-700">
+              {files.length} berkas
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={onResetTypeFilter}
+            className="text-xs font-medium text-[#2563EB] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            Tampilkan semua objek
+          </button>
+        </div>
+      )}
+
       {/* Contextual Bulk Action Bar */}
       {totalSelected > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#2563EB]/20 bg-[#EFF6FF] px-4 py-2.5 text-xs">
@@ -497,6 +574,7 @@ export const ObjectTable: React.FC<ObjectTableProps> = ({
 
             {files.map((file) => {
               const isSelected = fileIdSet.has(file.id);
+              const location = isCrossFolderFilter ? fileLocationMap?.[file.id] : undefined;
               return (
                 <tr
                   key={file.id}
@@ -514,16 +592,38 @@ export const ObjectTable: React.FC<ObjectTableProps> = ({
                     />
                   </td>
                   <td className="py-2.5 pl-2 pr-3">
-                    <button
-                      type="button"
-                      onClick={() => onPreviewFile(file)}
-                      className="flex items-center gap-2.5 text-left font-medium text-slate-900 hover:text-[#2563EB] cursor-pointer"
-                    >
-                      {renderFileIcon(file.extension)}
-                      <span className="truncate max-w-[200px] sm:max-w-md" title={file.name}>
-                        {file.name}
-                      </span>
-                    </button>
+                    <div className="flex items-start gap-2.5">
+                      <div className="mt-0.5">{renderFileIcon(file.extension)}</div>
+                      <div className="min-w-0">
+                        <button
+                          type="button"
+                          onClick={() => onPreviewFile(file)}
+                          className="text-left font-medium text-slate-900 hover:text-[#2563EB] hover:underline truncate max-w-[200px] sm:max-w-md block cursor-pointer"
+                          title={file.name}
+                        >
+                          {file.name}
+                        </button>
+                        {location && (
+                          <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
+                            <span className="font-mono">Lokasi: {location.relativePath}</span>
+                            {onJumpToFileLocation && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onJumpToFileLocation(file.folderId, location.bucketId)
+                                  }
+                                  className="font-medium text-[#2563EB] hover:underline whitespace-nowrap cursor-pointer"
+                                >
+                                  Buka lokasi
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    </div>
                   </td>
                   <td className="px-3 py-2.5 text-slate-600 hidden sm:table-cell whitespace-nowrap">
                     {getReadableFileType(file.extension)}
@@ -556,7 +656,9 @@ export const ObjectTable: React.FC<ObjectTableProps> = ({
                       </button>
                       <button
                         type="button"
-                        onClick={() => onCopyFileUri(file)}
+                        onClick={() =>
+                          onCopyFileUri(file, location?.bucketName, location?.relativePath)
+                        }
                         title="Salin URI objek"
                         aria-label={`Salin URI ${file.name}`}
                         className="inline-flex items-center rounded p-1.5 text-slate-400 hover:bg-slate-100 hover:text-[#2563EB] cursor-pointer"
