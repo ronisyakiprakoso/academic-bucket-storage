@@ -38,10 +38,11 @@ export const QuickFolderBar: React.FC<QuickFolderBarProps> = ({
             <button
               key={preset.name}
               type="button"
+              aria-pressed={isCurrent}
               onClick={() => onQuickCreateOrOpen(preset.name, existing)}
               title={
                 isCurrent
-                  ? `Sedang berada di folder ${preset.name}`
+                  ? `Klik lagi untuk kembali ke root bucket`
                   : existing
                     ? `Buka folder ${preset.name}`
                     : `Buat cepat folder ${preset.name} (${preset.hint})`

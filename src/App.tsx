@@ -587,7 +587,9 @@ export default function App() {
     existingFolder?: FolderNode
   ) => {
     if (existingFolder) {
-      handleNavigateFolder(existingFolder.id);
+      handleNavigateFolder(
+        existingFolder.id === currentFolderId ? null : existingFolder.id
+      );
       return;
     }
     if (!activeBucket || !session) return;
