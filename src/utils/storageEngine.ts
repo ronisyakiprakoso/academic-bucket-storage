@@ -185,7 +185,13 @@ export async function initializeStorage(
 
   const task = (async () => {
     const existing = await fetchAllMetadata(userId);
-    if (existing.buckets.length > 0) {
+    const isIncompleteDefaultSeed =
+      existing.buckets.length > 0 &&
+      existing.folders.length === 0 &&
+      existing.files.length === 0 &&
+      existing.buckets.every((b) => b.isDefault);
+
+    if (existing.buckets.length > 0 && !isIncompleteDefaultSeed) {
       return existing;
     }
     return resetStorageToDemo(userId);
@@ -249,7 +255,7 @@ export async function resetStorageToDemo(
     );
   }
 
-  // 4. Insert buckets, folders, and file metadata into Postgres
+  // 4. Insert buckets, then folders level-by-level (so child folders pass RLS parent_id checks), then files
   if (metadata.buckets.length > 0) {
     const { error } = await client.from('buckets').insert(
       metadata.buckets.map((b) => ({
@@ -265,9 +271,15 @@ export async function resetStorageToDemo(
     if (error) throw error;
   }
 
-  if (metadata.folders.length > 0) {
+  let remainingFolders = [...metadata.folders];
+  const insertedFolderIds = new Set<string>();
+  while (remainingFolders.length > 0) {
+    const ready = remainingFolders.filter(
+      (fld) => fld.parentId === null || insertedFolderIds.has(fld.parentId)
+    );
+    const batch = ready.length > 0 ? ready : remainingFolders;
     const { error } = await client.from('folders').insert(
-      metadata.folders.map((fld) => ({
+      batch.map((fld) => ({
         id: fld.id,
         user_id: userId,
         bucket_id: fld.bucketId,
@@ -277,6 +289,12 @@ export async function resetStorageToDemo(
       }))
     );
     if (error) throw error;
+    for (const fld of batch) {
+      insertedFolderIds.add(fld.id);
+    }
+    remainingFolders = remainingFolders.filter(
+      (fld) => !insertedFolderIds.has(fld.id)
+    );
   }
 
   if (filesWithPaths.length > 0) {
