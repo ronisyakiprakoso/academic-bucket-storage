@@ -573,8 +573,12 @@ export default function App() {
           : prev
       );
       pushToast('success', `Folder "${name}" dibuat`);
-    } catch {
-      pushToast('error', `Gagal membuat folder "${name}"`);
+    } catch (err) {
+      const msg =
+        err && typeof err === 'object' && 'message' in err
+          ? String((err as { message: unknown }).message)
+          : undefined;
+      pushToast('error', `Gagal membuat folder "${name}"`, msg);
     }
   };
 
@@ -590,7 +594,7 @@ export default function App() {
     const newFolder: FolderNode = {
       id: createUniqueId('fld'),
       bucketId: activeBucket.id,
-      parentId: currentFolderId,
+      parentId: null,
       name: folderName,
       createdAt: new Date().toISOString(),
     };
@@ -604,9 +608,14 @@ export default function App() {
             }
           : prev
       );
+      handleNavigateFolder(newFolder.id);
       pushToast('success', `Folder akademik "${folderName}" ditambahkan`);
-    } catch {
-      pushToast('error', `Gagal membuat folder "${folderName}"`);
+    } catch (err) {
+      const msg =
+        err && typeof err === 'object' && 'message' in err
+          ? String((err as { message: unknown }).message)
+          : undefined;
+      pushToast('error', `Gagal membuat folder "${folderName}"`, msg);
     }
   };
 
@@ -1462,7 +1471,8 @@ export default function App() {
               {!searchQuery.trim() && (
                 <QuickFolderBar
                   activeBucketName={activeBucket.name}
-                  currentFolders={unfilteredCurrentFolders}
+                  bucketFolders={activeBucketFolders}
+                  currentFolderId={currentFolderId}
                   onQuickCreateOrOpen={handleQuickFolderAction}
                 />
               )}

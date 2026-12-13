@@ -547,6 +547,11 @@ export async function getBlob(file: FileObject): Promise<Blob | undefined> {
     return undefined;
   }
 
-  blobCache.set(storagePath, data);
-  return data;
+  const normalized =
+    file.mimeType && data.type !== file.mimeType
+      ? new Blob([data], { type: file.mimeType })
+      : data;
+
+  blobCache.set(storagePath, normalized);
+  return normalized;
 }

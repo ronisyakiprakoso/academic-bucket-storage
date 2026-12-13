@@ -15,6 +15,7 @@ import {
   getReadableFileType,
 } from '../utils/formatters';
 import { getBlob } from '../utils/storageEngine';
+import { PdfCanvasViewer } from './PdfCanvasViewer';
 
 interface PreviewModalProps {
   file: FileObject | null;
@@ -36,6 +37,7 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
   onCopyUri,
 }) => {
   const [objectUrl, setObjectUrl] = useState<string | null>(null);
+  const [pdfBlob, setPdfBlob] = useState<Blob | null>(null);
   const [textContent, setTextContent] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -47,6 +49,7 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
     async function loadFilePreview() {
       if (!file) {
         setObjectUrl(null);
+        setPdfBlob(null);
         setTextContent(null);
         setErrorMsg(null);
         return;
@@ -55,6 +58,7 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
       setLoading(true);
       setErrorMsg(null);
       setObjectUrl(null);
+      setPdfBlob(null);
       setTextContent(null);
 
       try {
@@ -78,9 +82,9 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
           const text = await blob.text();
           if (!active) return;
           setTextContent(text);
+        } else if (file.mimeType === 'application/pdf' || ext === 'pdf') {
+          setPdfBlob(blob);
         } else if (
-          file.mimeType === 'application/pdf' ||
-          ext === 'pdf' ||
           file.mimeType.startsWith('image/') ||
           ['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg'].includes(ext)
         ) {
@@ -199,25 +203,12 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
             <div className="rounded-lg border border-red-200 bg-red-50 p-6 text-center text-xs text-red-700">
               {errorMsg}
             </div>
-          ) : isPdf && objectUrl ? (
-            <div className="flex flex-col gap-3">
-              <iframe
-                src={objectUrl}
-                title={`Pratinjau ${file.name}`}
-                className="h-[62vh] w-full rounded-lg border border-slate-200 bg-white"
-              />
-              <p className="text-center text-[11px] text-slate-500">
-                Jika pratinjau PDF tidak tampil pada browser seluler, gunakan tombol{' '}
-                <button
-                  type="button"
-                  onClick={() => onDownload(file)}
-                  className="font-medium text-[#2563EB] underline cursor-pointer"
-                >
-                  Unduh
-                </button>{' '}
-                untuk membuka dokumen secara langsung.
-              </p>
-            </div>
+          ) : isPdf && pdfBlob ? (
+            <PdfCanvasViewer
+              blob={pdfBlob}
+              fileName={file.name}
+              onDownload={() => onDownload(file)}
+            />
           ) : isImage && objectUrl ? (
             <div className="flex min-h-[320px] items-center justify-center rounded-lg border border-slate-200 bg-white p-4">
               <img
